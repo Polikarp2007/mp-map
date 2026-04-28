@@ -1,0 +1,37 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(php --version)",
+      "Bash(nginx -v)",
+      "Bash(apache2 -v)",
+      "Read(//home/**)",
+      "Bash(getent passwd *)",
+      "Bash(xargs cat *)",
+      "Bash(nginx -t)",
+      "Bash(nginx -s reload)",
+      "Bash(kill 288067)",
+      "Bash(nohup node *)",
+      "Bash(echo \"Server restarted PID=$!\")",
+      "Bash(curl -s http://127.0.0.1:3000/get_players)",
+      "Bash(curl *)",
+      "Bash(python3 -m json.tool)",
+      "Read(//root/**)",
+      "Read(//tmp/**)",
+      "Bash(dotnet build *)",
+      "Read(//usr/**)",
+      "Read(//opt/**)",
+      "Bash(xargs md5sum *)",
+      "Bash(xargs ls *)",
+      "Bash(grep -E \"^Closing$|WindowClosingEventArgs|get_Closing\")",
+      "Bash(apt list *)",
+      "Bash(snap list *)",
+      "Bash(wget -q https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb -O /tmp/packages-microsoft-prod.deb)",
+      "Bash(dpkg -i /tmp/packages-microsoft-prod.deb)",
+      "Bash(apt-get update *)",
+      "Bash(apt-get install *)",
+      "Bash(kill 269780)",
+      "Bash(kill 443572)",
+      "Bash(dotnet restore *)"
+    ]
+  }
+}

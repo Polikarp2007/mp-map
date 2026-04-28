@@ -1,0 +1,56 @@
+    <div id="player-widget" class="train-widget">
+        <div class="widget-section">
+            <div class="label">Player Name:</div>
+            <div class="value white-text" id="wp-name">—</div>
+        </div>
+
+        <div class="widget-row">
+            <div class="widget-section">
+                <div class="label">Train Number:</div>
+                <div class="value orange-text" id="wp-train-num">—</div>
+                <div class="label" style="font-size: 8px; margin-top: 2px;" id="wp-wagons">Wagons: —</div>
+            </div>
+            <div class="widget-section">
+                <div class="label">Locomotive:</div>
+                <div class="value white-text" id="wp-loco">—</div>
+            </div>
+        </div>
+
+        <div class="widget-section">
+            <div class="label">Destination:</div>
+            <div class="value white-text route-line" id="wp-from">from —</div>
+            <div class="value white-text route-line" id="wp-to">to —</div>
+        </div>
+
+        <div class="widget-section">
+            <div class="label">VS:</div>
+            <div class="value status-green" id="wp-speed">0 km/h</div>
+        </div>
+
+        <div class="widget-divider"></div>
+
+        <div class="widget-section">
+            <div class="label" id="wp-next-stop-label">NEXT STOP:</div>
+            <div class="value orange-text large-text" id="wp-next-stop">—</div>
+            <div id="wp-remaining-row" style="margin-top:6px; display:none;">
+                <div class="label">REMAINING:</div>
+                <div class="value" id="wp-remaining" style="font-size:16px; font-weight:800; color:#1a7e32;">—</div>
+            </div>
+        </div>
+
+        <div class="widget-row">
+            <div class="widget-section">
+                <div class="label">Arrival TIME:</div>
+                <div class="value white-text" id="wp-arrival">--:--</div>
+            </div>
+            <div class="widget-section">
+                <div class="label">Departure time:</div>
+                <div class="value white-text" id="wp-departure">--:--</div>
+            </div>
+        </div>
+
+        <div class="widget-footer">
+            <div class="label">SIGNAL:</div>
+            <div class="signal-dot" id="wp-signal"></div>
+        </div>
+    </div>

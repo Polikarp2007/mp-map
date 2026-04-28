@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>PC|MP Online Map</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+<link rel="stylesheet" href="sidebar.css">
+<link rel="stylesheet" href="vidget_player.css">
+<style>
+
+
+
+
+
+
+
+
+
+/* ── Маркер игрока: ленточка + нитка + иконка ─────────── */
+.tm-wrap {
+    position: relative;
+    display: inline-block;
+    cursor: pointer;
+}
+
+.tm-ribbon {
+    position: absolute;
+    top: -12px;
+    left: 20px;
+    z-index: 2;
+    background: #070e2e;
+    color: #fff;
+    font-family: 'Courier New', monospace;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 5px;
+    border-radius: 3px;
+    white-space: nowrap;
+    letter-spacing: 0;
+    box-shadow: 0 1px 6px rgba(0,0,0,0.65);
+    transition: background 0.5s ease;
+    line-height: 1.4;
+    user-select: none;
+}
+
+/* нитка под углом от ленточки к иконке */
+.tm-ribbon::before {
+    content: '';
+    position: absolute;
+    bottom: -8px;
+    left: 2px;
+    width: 1px;
+    height: 8px;
+    background: rgba(255, 255, 255, 0.4);
+    transform: rotate(-18deg);
+    transform-origin: top center;
+    pointer-events: none;
+}
+
+.tm-ribbon.tm-stopped {
+    background: #b31111;
+}
+
+@keyframes wave-char {
+    0%   { transform: translateY(0px); }
+    45%  { transform: translateY(-2px); }
+    100% { transform: translateY(0px); }
+}
+
+.tm-ribbon .wc {
+    display: inline-block;
+    animation: wave-char 1s ease-in-out infinite;
+}
+
+/* Плавное движение маркера (чтобы не дергался) */
+.leaflet-marker-icon {
+    transition: transform 0.5s linear;
+}
+
+
+
+
+
+
+
+
+
+body {
+    margin: 0;
+}
+
+/* карта под хедер */
+#map {
+    height: calc(100vh - 70px);
+    margin-top: 70px;
+}
+
+</style>
+</head>
+
+<body>
+
+<div id="header-container"></div>
+<div id="map"></div>
+<div id="widget-container"></div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<script>
+
+// ===== 1. СНАЧАЛА ГРУЗИМ HEADER =====
+fetch("sidebar.html")
+.then(res => res.text())
+.then(html => {
+    document.getElementById("header-container").innerHTML = html;
+});
+// Добавь вот это:
+fetch("vidget_player.html")
+.then(res => res.text())
+.then(html => {
+    document.getElementById("widget-container").innerHTML = html;
+});
+
+
+// ===== 2. СОЗДАЕМ КАРТУ (СРАЗУ С CANVAS) =====
+var map = L.map('map', {
+    renderer: L.canvas() // ВАЖНО
+}).setView([46.09, 21.68], 13);
+
+
+// ===== ТЕМЫ КАРТЫ =====
+// ===== ТЕМЫ КАРТЫ =====
+const buildText = '&copy; Poli&Co - On The Way for Speed';
+
+let darkLayer = L.tileLayer(
+    'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    { 
+        subdomains: 'abcd', 
+        maxZoom: 20,
+        attribution: buildText 
+    }
+);
+
+let lightLayer = L.tileLayer(
+    'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    { 
+        maxZoom: 20,
+        attribution: buildText 
+    }
+);
+// по дефолту темная
+darkLayer.addTo(map);
+
+let isDark = true;
+
+// ===== ПЕРЕКЛЮЧЕНИЕ =====
+function toggleTheme() {
+    if (isDark) {
+        map.removeLayer(darkLayer);
+        lightLayer.addTo(map);
+    } else {
+        map.removeLayer(lightLayer);
+        darkLayer.addTo(map);
+    }
+
+    isDark = !isDark;
+}
+
+
+// ===== 4. СГЛАЖИВАНИЕ =====
+function smoothCoords(coords, windowSize = 5) {
+    let result = [];
+
+    for (let i = 0; i < coords.length; i++) {
+        let lat = 0;
+        let lon = 0;
+        let count = 0;
+
+        for (let j = -windowSize; j <= windowSize; j++) {
+            let idx = i + j;
+            if (idx >= 0 && idx < coords.length) {
+                lat += coords[idx][0];
+                lon += coords[idx][1];
+                count++;
+            }
+        }
+
+        result.push([lat / count, lon / count]);
+    }
+
+    return result;
+}
+
+
+// ===== 5. СМЕЩЕНИЕ (5 МЕТРОВ) =====
+function offsetLine(coords, meters) {
+    const R = 6378137;
+    let result = [];
+
+    for (let i = 0; i < coords.length; i++) {
+
+        let prev = coords[i - 1] || coords[i];
+        let next = coords[i + 1] || coords[i];
+
+        let lat1 = prev[0] * Math.PI / 180;
+        let lon1 = prev[1] * Math.PI / 180;
+        let lat2 = next[0] * Math.PI / 180;
+        let lon2 = next[1] * Math.PI / 180;
+
+        let dx = lon2 - lon1;
+        let dy = lat2 - lat1;
+
+        let len = Math.sqrt(dx*dx + dy*dy);
+        if (len === 0) {
+            result.push(coords[i]);
+            continue;
+        }
+
+        dx /= len;
+        dy /= len;
+
+        let nx = -dy;
+        let ny = dx;
+
+        let dLat = (ny * meters) / R;
+        let dLon = (nx * meters) / (R * Math.cos(coords[i][0] * Math.PI / 180));
+
+        let newLat = coords[i][0] + (dLat * 180 / Math.PI);
+        let newLon = coords[i][1] + (dLon * 180 / Math.PI);
+
+        result.push([newLat, newLon]);
+    }
+
+    return result;
+}
+
+
+// ===== 6. ЗАГРУЖАЕМ КООРДИНАТЫ =====
+fetch("record.txt")
+.then(res => res.text())
+.then(text => {
+
+    let coords = [];
+
+    let lines = text.split(/\r?\n/);
+
+    for (let line of lines) {
+        let parts = line.trim().split(/[,\s]+/);
+
+        if (parts.length >= 2) {
+            let lat = parseFloat(parts[0]);
+            let lon = parseFloat(parts[1]);
+
+            if (!isNaN(lat) && !isNaN(lon)) {
+                coords.push([lat, lon]);
+            }
+        }
+    }
+
+    console.log("POINTS:", coords.length);
+
+    if (coords.length < 2) {
+        alert("Нет координат");
+        return;
+    }
+
+    // ===== 7. СГЛАЖИВАЕМ =====
+    coords = smoothCoords(coords, 5);
+
+    // ===== 8. ВТОРАЯ КОЛЕЯ =====
+    let opposite = offsetLine(coords, 5);
+
+
+    // ===== ОСНОВНАЯ КОЛЕЯ =====
+
+    // цветная база
+    L.polyline(coords, {
+        color: "#00bfff",
+        weight: 4,
+        opacity: 0.9,
+        lineCap: "round",
+        lineJoin: "round",
+        renderer: L.canvas()
+    }).addTo(map);
+
+    // белая внутренняя линия
+    L.polyline(coords, {
+        color: "#ffffff",
+        weight: 1.5,
+        opacity: 0.9,
+        lineCap: "round",
+        renderer: L.canvas()
+    }).addTo(map);
+
+
+    // ===== ВСТРЕЧКА =====
+
+    // цветная база
+    L.polyline(opposite, {
+        color: "#ff3b3b",
+        weight: 4,
+        opacity: 0.9,
+        lineCap: "round",
+        lineJoin: "round",
+        renderer: L.canvas()
+    }).addTo(map);
+
+    // белая внутренняя линия
+    L.polyline(opposite, {
+        color: "#ffffff",
+        weight: 1.5,
+        opacity: 0.9,
+        lineCap: "round",
+        renderer: L.canvas()
+    }).addTo(map);
+
+
+    // ===== 11. КАМЕРА =====
+    map.fitBounds(coords);
+
+})
+
+.catch(err => {
+    console.error("ERROR:", err);
+});
+
+fetch("https://raw.githubusercontent.com/johan/world.geo.json/master/countries/ROU.geo.json")
+.then(res => res.json())
+.then(data => {
+
+    let coords = data.features[0].geometry.coordinates[0];
+    coords = coords.map(c => [c[1], c[0]]);
+
+    let total = coords.length;
+
+    // делим на 3 равные части
+    let part = Math.floor(total / 3);
+
+    let segments = [
+        { start: 0, end: part, color: "#002B7F" },        // синий
+        { start: part, end: part * 2, color: "#FCD116" }, // жёлтый
+        { start: part * 2, end: total, color: "#CE1126" } // красный
+    ];
+
+    segments.forEach(seg => {
+
+        let segmentCoords = coords.slice(seg.start, seg.end + 1);
+
+        L.polyline(segmentCoords, {
+            color: seg.color,
+            weight: 3,
+            dashArray: "6,6",
+            opacity: 0.9,
+            lineCap: "round",
+            lineJoin: "round"
+        }).addTo(map);
+
+    });
+
+});
+// ===== ИКОНКИ СТАНЦИЙ =====
+let stationIcon = L.divIcon({
+    className: '',
+    html: `
+        <div style="
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: url('station_sign.png') center/cover no-repeat;
+            border: 1.5px solid white;
+            box-shadow: 0 0 4px rgba(0,0,0,0.6);
+        "></div>
+    `,
+    iconSize: [14, 14],
+    iconAnchor: [7, 7]
+});
+
+let bigStationIcon = L.divIcon({
+    className: '',
+    html: `
+        <div style="display:flex;flex-direction:column;align-items:center;">
+            <div style="
+                width:14px;
+                height:14px;
+                border-radius:50%;
+                background:url('station_sign.png') center/cover no-repeat;
+                border:1.5px solid white;
+                box-shadow:0 0 4px rgba(0,0,0,0.6);
+            "></div>
+
+            <div style="
+                width:16px;
+                height:2px;
+                background:#ff3b3b;
+                margin-top:2px;
+                border-radius:2px;
+            "></div>
+        </div>
+    `,
+    iconSize: [16, 20],
+    iconAnchor: [8, 10]
+});
+
+let centralStationIcon = L.divIcon({
+    className: '',
+    html: `
+        <div style="display:flex;flex-direction:column;align-items:center;">
+            <div style="
+                width:18px;
+                height:18px;
+                border-radius:50%;
+                background:url('station_sign_central.png') center/cover no-repeat;
+                border:2px solid white;
+                box-shadow:0 0 6px rgba(0,0,0,0.7);
+            "></div>
+
+            <div style="
+                width:18px;
+                height:3px;
+                background:#ffffff;
+                margin-top:3px;
+                border-radius:2px;
+            "></div>
+        </div>
+    `,
+    iconSize: [18, 24],
+    iconAnchor: [9, 12]
+});
+// ===== СТАНЦИИ =====
+let stations = [
+    { name: "Radna", coords: [46.09511997907094, 21.692416907831824], central: true },
+    { name: "Paulis", coords: [46.107166964238175, 21.61108286511361] },
+    { name: "Paulis hc.", coords: [46.12149194016199, 21.58624913529082] },
+    { name: "Ghioroc", coords: [46.1486536872899, 21.584082340377286] },
+    { name: "Glogovat", coords: [46.17616230381525, 21.409575955789] },
+    { name: "Arad", coords: [46.18964470965421, 21.325111468375063], central: true }
+];
+// ===== ОТОБРАЖЕНИЕ СТАНЦИЙ =====
+stations.forEach(st => {
+
+    let icon;
+
+    if (st.central) {
+        icon = centralStationIcon;
+    } else if (st.big) {
+        icon = bigStationIcon;
+    } else {
+        icon = stationIcon;
+    }
+
+    L.marker(st.coords, { icon: icon })
+        .addTo(map)
+        .bindTooltip(st.name, {
+            permanent: false,
+            direction: "top",
+            offset: [0, -10],
+            opacity: 1,
+            className: "station-tooltip"
+        });
+
+});
+
+
+
+function updateTime() {
+    let now = new Date();
+
+    let hours = String(now.getHours()).padStart(2, '0');
+    let minutes = String(now.getMinutes()).padStart(2, '0');
+
+    let day = String(now.getDate()).padStart(2, '0');
+    let month = String(now.getMonth() + 1).padStart(2, '0');
+    let year = now.getFullYear();
+
+    // берём элементы
+    let hoursEl = document.querySelector(".hours");
+    let minutesEl = document.querySelector(".minutes");
+    let dateEl = document.querySelector(".date-now");
+
+    // обновляем ТОЛЬКО цифры
+    if (hoursEl) hoursEl.textContent = hours;
+    if (minutesEl) minutesEl.textContent = minutes;
+    if (dateEl) dateEl.textContent = `${day}/${month}/${year}`;
+}
+
+// запуск сразу
+updateTime();
+
+// обновление каждую секунду
+setInterval(updateTime, 1000);
+
+
+
+
+
+
+
+
+
+
+// ===== 12. МУЛЬТИПЛЕЕР =====
+
+let playerLabelCache = {}; // key -> { text, moving }
+
+function ribbonText(data) {
+    let n = (data.name || '').charAt(0).toUpperCase();
+    let l = (data.last_name || '').charAt(0).toUpperCase();
+    let train = `${data.train_type || ''}${data.train_number || ''}`.trim();
+    return `${n}${l}|${train}`;
+}
+
+function ribbonInner(key, data) {
+    let text = ribbonText(data);
+    let moving = (data.speed || 0) > 0;
+    playerLabelCache[key] = { text, moving };
+    if (moving) {
+        return text.split('').map((ch, i) =>
+            `<span class="wc" style="animation-delay:${(i * 0.07).toFixed(2)}s">${ch}</span>`
+        ).join('');
+    }
+    return text;
+}
+
+function makeTrainIcon(key, data) {
+    let stopped = (data.speed || 0) <= 0;
+    return L.divIcon({
+        className: '',
+        html: `<div class="tm-wrap">` +
+              `<div class="tm-ribbon${stopped ? ' tm-stopped' : ''}" id="tmr-${key}">${ribbonInner(key, data)}</div>` +
+              `<img src="player.svg" width="34" height="34" style="display:block;">` +
+              `</div>`,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17]
+    });
+}
+
+function updateLabelDOM(key, data) {
+    let el = document.getElementById(`tmr-${key}`);
+    if (!el) return;
+    let text = ribbonText(data);
+    let moving = (data.speed || 0) > 0;
+    let prev = playerLabelCache[key];
+    if (!prev || prev.text !== text || prev.moving !== moving) {
+        el.innerHTML = ribbonInner(key, data);
+        el.classList.toggle('tm-stopped', !moving);
+    }
+}
+
+let playerMarkers = {};
+let playerData    = {};
+let selectedKey   = null;
+
+// ─── Виджет ────────────────────────────────────────────────────────────────
+
+function showWidget(key, data) {
+    selectedKey = key;
+
+    document.getElementById('wp-name').textContent      = `${data.name || ''} ${data.last_name || ''}`.trim() || '—';
+    let trainType = data.train_type || '';
+    let trainNum  = data.train_number || '';
+    document.getElementById('wp-train-num').innerHTML = (trainType || trainNum)
+        ? `<span style="color:#cc1111">${trainType}</span>${trainType && trainNum ? ' ' : ''}${trainNum}`
+        : '—';
+    let locoEl = document.getElementById('wp-loco');
+    let loco = data.locomotive || '—';
+    let locoParts = loco.split(' ');
+    if (locoParts.length >= 2) {
+        let num = locoParts[locoParts.length - 1];
+        let company = locoParts.slice(0, -1).join(' ');
+        locoEl.innerHTML = `${company}<br><span style="color:#3458e1">${num}</span>`;
+    } else {
+        locoEl.textContent = loco;
+    }
+    document.getElementById('wp-wagons').textContent    = `Wagons: ${data.wagon_count || 0}x`;
+    document.getElementById('wp-from').textContent      = `from ${data.route_from || '—'}`;
+    document.getElementById('wp-to').textContent        = `to ${data.route_to || '—'}`;
+    document.getElementById('wp-speed').textContent     = `${data.speed || 0} km/h`;
+
+    // Сигнал: зелёный если обновлялся < 5 сек назад
+    let sig = document.getElementById('wp-signal');
+    let age = data.last_update ? Date.now() - new Date(data.last_update).getTime() : 99999;
+    sig.style.backgroundColor = age < 5000 ? '#1a7e32' : age < 10000 ? '#ff8800' : '#ff3b3b';
+    sig.style.boxShadow = age < 5000 ? '0 0 6px rgba(26,126,50,0.6)' : '0 0 6px rgba(255,59,59,0.3)';
+
+    // Следующая остановка — GPS-зоны (lat/lon != null и != 0)
+    let hasGps = data.lat != null && data.lon != null && data.lat !== 0 && data.lon !== 0
+        && data.route_from && data.route_to;
+    let gpsNext = hasGps
+        ? getNextStopFromGPS(data.lat, data.lon, data.route_from, data.route_to)
+        : null;
+
+    let timetableTarget = gpsNext
+        ? (gpsNext.onStation ? gpsNext.currentStation : gpsNext.station)
+        : null;
+    let nextStop = computeNextStop(data, timetableTarget);
+
+    // Стоим на начальной станции — расписание её не содержит, берём departure_time напрямую
+    if (gpsNext && gpsNext.onStation && gpsNext.currentStation === data.route_from) {
+        nextStop = { arrival: null, departure: data.departure_time || null };
+    }
+
+    let stops = data.intermediate_stops || {};
+    let nextStopEl    = document.getElementById('wp-next-stop');
+    let nextLabelEl   = document.getElementById('wp-next-stop-label');
+
+    if (gpsNext && gpsNext.onStation) {
+        // На станции
+        if (nextLabelEl) nextLabelEl.textContent = 'ON STATION:';
+        nextStopEl.textContent = gpsNext.currentStation;
+        nextStopEl.style.color = '#e18034';
+    } else {
+        // Едет
+        if (nextLabelEl) nextLabelEl.textContent = 'NEXT STOP:';
+        let isVia = gpsNext &&
+            gpsNext.station !== data.route_to &&
+            !(stops[gpsNext.station] > 0);
+        let displayStation = gpsNext
+            ? (isVia ? `VIA ${gpsNext.station}` : gpsNext.station)
+            : (nextStop ? nextStop.station : '—');
+        nextStopEl.textContent = displayStation;
+        nextStopEl.style.color = '';
+    }
+
+    document.getElementById('wp-arrival').textContent   = nextStop ? (nextStop.arrival   || '--:--') : '--:--';
+    document.getElementById('wp-departure').textContent = nextStop ? (nextStop.departure || '--:--') : '--:--';
+
+    let remRow = document.getElementById('wp-remaining-row');
+    let remEl  = document.getElementById('wp-remaining');
+    if (remRow && remEl) {
+        if (gpsNext && !gpsNext.onStation) {
+            remEl.textContent    = fmtDist(gpsNext.remaining);
+            remEl.style.color    = '#1a7e32';
+            remRow.style.display = '';
+        } else {
+            remRow.style.display = 'none';
+        }
+    }
+
+    document.getElementById('player-widget').classList.add('player-active');
+}
+
+function hideWidget() {
+    selectedKey = null;
+    document.getElementById('player-widget').classList.remove('player-active');
+}
+
+// ─── Зоны станций (прямоугольные полигоны) ────────────────────────────────
+
+const STATION_ZONES = {
+    "Arad": [
+        [46.19227332454205, 21.32248424738745],
+        [46.19301401193828, 21.324388205110626],
+        [46.18923422322436, 21.327598183420765],
+        [46.18848259160333, 21.325647020134213]
+    ],
+    "Glogovat": [
+        [46.17632503773067, 21.41286866594898],
+        [46.17587872097718, 21.412763282715765],
+        [46.177276663699466, 21.397598172331335],
+        [46.17787005403529, 21.3977573902941]
+    ],
+    "Ghioroc": [
+        [46.14953315155513, 21.583959284909326],
+        [46.14952426668114, 21.58338643577958],
+        [46.147622870659816, 21.583523235571754],
+        [46.14763175584068, 21.58419013455863]
+    ],
+    "Paulis hc.": [
+        [46.12057633697037, 21.585819245867384],
+        [46.12059072849195, 21.58637464816498],
+        [46.12239683463942, 21.586192974484167],
+        [46.12238963911497, 21.585746576375815]
+    ],
+    "Paulis": [
+        [46.10720670033165, 21.61171666885639],
+        [46.106759001565614, 21.611751573576658],
+        [46.10661864120381, 21.608358834766346],
+        [46.107025201270154, 21.60840072043067]
+    ],
+    "Radna": [
+        [46.094307701095126, 21.690358858136978],
+        [46.09341778906679, 21.69145879292082],
+        [46.096164185499006, 21.695539362678925],
+        [46.09705137901734, 21.6942656080852]
+    ]
+};
+
+// Центроиды зон — для расчёта расстояния
+const STATION_CENTERS = Object.fromEntries(
+    Object.entries(STATION_ZONES).map(([name, poly]) => [
+        name,
+        [
+            poly.reduce((s, p) => s + p[0], 0) / poly.length,
+            poly.reduce((s, p) => s + p[1], 0) / poly.length
+        ]
+    ])
+);
+
+// Порядок станций на маршруте
+const ROUTE_ORDER = {
+    "Radna_Arad": ["Radna", "Paulis", "Paulis hc.", "Ghioroc", "Glogovat", "Arad"],
+    "Arad_Radna": ["Arad", "Glogovat", "Ghioroc", "Paulis hc.", "Paulis", "Radna"]
+};
+
+function pointInPolygon(lat, lon, polygon) {
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+        let lat1 = polygon[i][0], lon1 = polygon[i][1];
+        let lat2 = polygon[j][0], lon2 = polygon[j][1];
+        if ((lat1 > lat) !== (lat2 > lat) &&
+            lon < ((lon2 - lon1) * (lat - lat1) / (lat2 - lat1) + lon1)) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+function haversineDistance(lat1, lon1, lat2, lon2) {
+    const R = 6371000;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = Math.sin(dLat / 2) ** 2 +
+              Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+              Math.sin(dLon / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function fmtDist(meters) {
+    return meters >= 1000
+        ? `${(meters / 1000).toFixed(1)} km`
+        : `${Math.round(meters)} m`;
+}
+
+// Расстояние от точки до ближайшего ребра полигона
+function distanceToPolygon(lat, lon, polygon) {
+    let minDist = Infinity;
+    let n = polygon.length;
+    for (let i = 0; i < n; i++) {
+        let j = (i + 1) % n;
+        let lat1 = polygon[i][0], lon1 = polygon[i][1];
+        let lat2 = polygon[j][0], lon2 = polygon[j][1];
+        let dx = lat2 - lat1, dy = lon2 - lon1;
+        let len2 = dx * dx + dy * dy;
+        let t = len2 > 0
+            ? Math.max(0, Math.min(1, ((lat - lat1) * dx + (lon - lon1) * dy) / len2))
+            : 0;
+        let dist = haversineDistance(lat, lon, lat1 + t * dx, lon1 + t * dy);
+        if (dist < minDist) minDist = dist;
+    }
+    return minDist;
+}
+
+function getCurrentZone(lat, lon) {
+    // Точное попадание в полигон
+    for (let [name, polygon] of Object.entries(STATION_ZONES)) {
+        if (pointInPolygon(lat, lon, polygon)) return name;
+    }
+    // Буфер 200м — для узких зон (Ghioroc, Paulis hc.) и погрешности GPS игры
+    for (let [name, polygon] of Object.entries(STATION_ZONES)) {
+        if (distanceToPolygon(lat, lon, polygon) < 200) return name;
+    }
+    return null;
+}
+
+// Определяет следующую остановку и расстояние до неё по GPS
+function getNextStopFromGPS(lat, lon, routeFrom, routeTo) {
+    let order = ROUTE_ORDER[`${routeFrom}_${routeTo}`];
+    if (!order) return null;
+
+    let currentZone = getCurrentZone(lat, lon);
+    let nextStation = null;
+
+    if (currentZone) {
+        let idx = order.indexOf(currentZone);
+        nextStation = (idx >= 0 && idx < order.length - 1)
+            ? order[idx + 1]
+            : order[order.length - 1];
+    } else {
+        // Проецируем позицию игрока на линию маршрута, находим ближайший сегмент
+        let coords = order.map(s => STATION_CENTERS[s]);
+        let bestSeg = 0;
+        let minDist = Infinity;
+        for (let i = 0; i < coords.length - 1; i++) {
+            let p1 = coords[i], p2 = coords[i + 1];
+            let dx = p2[0] - p1[0], dy = p2[1] - p1[1];
+            let len2 = dx * dx + dy * dy;
+            let t = len2 > 0
+                ? Math.max(0, Math.min(1, ((lat - p1[0]) * dx + (lon - p1[1]) * dy) / len2))
+                : 0;
+            let dist = haversineDistance(lat, lon, p1[0] + t * dx, p1[1] + t * dy);
+            if (dist < minDist) { minDist = dist; bestSeg = i; }
+        }
+        nextStation = order[bestSeg + 1];
+    }
+
+    if (!nextStation) return null;
+    return {
+        station:        nextStation,
+        currentStation: currentZone || null,
+        remaining:      distanceToPolygon(lat, lon, STATION_ZONES[nextStation]),
+        onStation:      !!currentZone
+    };
+}
+
+// ─── Расписание: время прибытия/отправления ────────────────────────────────
+
+function computeNextStop(d, targetStation) {
+    if (!d.departure_time || !d.route_from || !d.route_to) return null;
+    let [h, m] = d.departure_time.split(':').map(Number);
+    let total = h * 60 + m;
+    let stations, travel;
+    if (d.route_from === 'Radna' && d.route_to === 'Arad') {
+        stations = ['Paulis', 'Paulis hc.', 'Ghioroc', 'Glogovat', 'Arad'];
+        travel   = [6, 4, 5, 10, 8];
+    } else {
+        stations = ['Glogovat', 'Ghioroc', 'Paulis hc.', 'Paulis', 'Radna'];
+        travel   = [8, 10, 5, 4, 6];
+    }
+    let stops = d.intermediate_stops || {};
+    let timetable = [];
+    for (let i = 0; i < stations.length; i++) {
+        total += travel[i];
+        let arr = total;
+        let stopMin = stops[stations[i]] || 0;
+        timetable.push({
+            station:   stations[i],
+            arrival:   fmtMin(arr),
+            departure: stopMin > 0 ? fmtMin(arr + stopMin) : null
+        });
+        total += stopMin;
+    }
+    // Если GPS уже определил станцию — ищем её в расписании
+    if (targetStation) {
+        return timetable.find(s => s.station === targetStation) || null;
+    }
+    // Иначе — по текущему времени
+    let now = new Date();
+    let nowMin = now.getHours() * 60 + now.getMinutes();
+    for (let s of timetable) {
+        let [sh, sm] = s.arrival.split(':').map(Number);
+        if (nowMin < sh * 60 + sm) return s;
+    }
+    return timetable[timetable.length - 1];
+}
+
+function fmtMin(min) {
+    return `${String(Math.floor(min / 60) % 24).padStart(2,'0')}:${String(min % 60).padStart(2,'0')}`;
+}
+
+// ─── Клик на карту → скрываем виджет ───────────────────────────────────────
+
+map.on('click', () => { if (selectedKey) hideWidget(); });
+
+
+// ─── Обновление игроков ─────────────────────────────────────────────────────
+
+function updatePlayers() {
+    fetch("/mp-players")
+    .then(res => res.json())
+    .then(players => {
+
+        // Добавляем / обновляем маркеры
+        for (let key in players) {
+            let data = players[key];
+            if (!data.lat || !data.lon) continue;
+
+            playerData[key] = data;
+
+            if (!playerMarkers[key]) {
+                let marker = L.marker([data.lat, data.lon], {
+                    icon: makeTrainIcon(key, data)
+                }).addTo(map);
+
+                marker.on('click', (e) => {
+                    L.DomEvent.stopPropagation(e);
+                    if (selectedKey === key) { hideWidget(); }
+                    else { showWidget(key, playerData[key]); }
+                });
+
+                playerMarkers[key] = marker;
+            } else {
+                playerMarkers[key].setLatLng([data.lat, data.lon]);
+                updateLabelDOM(key, data);
+                if (selectedKey === key) showWidget(key, data);
+            }
+        }
+
+        // Удаляем отключившихся игроков
+        for (let key in playerMarkers) {
+            if (!players[key]) {
+                map.removeLayer(playerMarkers[key]);
+                delete playerMarkers[key];
+                delete playerData[key];
+                delete playerLabelCache[key];
+                if (selectedKey === key) hideWidget();
+            }
+        }
+    })
+    .catch(err => console.error("MP players error:", err));
+}
+
+// Обновление каждые 2 секунды
+setInterval(updatePlayers, 2000);
+updatePlayers();
+
+
+
+
+
+
+
+</script>
+
+</body>
+</html>
